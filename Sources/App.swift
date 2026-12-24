@@ -51,6 +51,8 @@ final class TrayPanel: NSPanel {
   let model = Model()
   var tray: NSPanel!, preview: NSPanel?
   var screen: NSScreen!
+  lazy var position = preferences.data(forKey: TrayPosition.key)
+    .flatMap { try? JSONDecoder().decode(TrayPosition.self, from: $0) } ?? TrayPosition()
   var timer: Timer?
   private var dismissalMonitors = [Any]()
   var item: NSStatusItem!
@@ -79,7 +81,6 @@ final class TrayPanel: NSPanel {
     model.theme = TrayTheme.read(preferences)
     model.autoCopy = preferences.bool(forKey: Self.autoCopyKey)
     model.host = self
-    screen = NSScreen.main ?? NSScreen.screens[0]
     tray = panel(size, Tray(m: model))
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.image = NSImage(
@@ -309,18 +310,23 @@ final class TrayPanel: NSPanel {
   }
   @objc func move() {
     let a = NSScreen.screens
+    guard !a.isEmpty else { return }
     screen = a[((a.firstIndex(of: screen) ?? 0) + 1) % a.count]
+    savePosition()
     adjust()
   }
   @objc func adjust() {
+    refreshScreens(NSScreen.screens)
+  }
+  func refreshScreens(_ screens: [NSScreen]) {
+    guard let fallback = screens.first else { return }
     closePreview()
-    if !NSScreen.screens.contains(screen) { screen = NSScreen.main ?? NSScreen.screens[0] }
-    let f = screen.visibleFrame
+    // Reacquire the live screen after reconfiguration. Keep a disconnected
+    // display's saved position so reconnecting it restores the tray.
+    if position.display == nil { position.display = (screen ?? NSScreen.main)?.trayDisplayID }
+    screen = screens.first { $0.trayDisplayID == position.display } ?? fallback
     if welcome != nil { placeWelcome() }
-    model.room = f.height
-    tray.setFrame(
-      CGRect(x: f.maxX - size.width, y: f.minY, width: size.width, height: model.canvasHeight),
-      display: true)
+    placeTray(in: screen.visibleFrame)
     if !trayHidden && welcome == nil && !needsSetup {
       track()
       tray.orderFrontRegardless()

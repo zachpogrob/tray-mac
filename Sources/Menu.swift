@@ -77,6 +77,7 @@ extension Controller {
       ("Open Inbox", #selector(inbox)), ("Check Folders Again", #selector(restart)),
       ("Replay Tutorial", #selector(replayWelcome)),
       ("Move to next display", #selector(move)),
+      ("Reset Tray Position", #selector(resetPosition)),
     ] {
       let i = root.addItem(withTitle: name, action: act, keyEquivalent: "")
       i.target = self
