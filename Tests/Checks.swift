@@ -112,6 +112,7 @@ import UniformTypeIdentifiers
     let phones = try (0..<8).map { i in
       try fixture(root.appendingPathComponent("IMG_\(1000+i).png"), 1206, 2622, i + 2)
     }
+    await checkPosition(pref, phones: phones)
     let jpg = try fixture(root.appendingPathComponent("photo.jpg"), 2016, 1160, 6)
     let heic = try fixture(root.appendingPathComponent("IMG_1009.heic"), 1170, 2532, 8)
     let c = Controller()

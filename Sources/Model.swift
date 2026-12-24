@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 let size = CGSize(width: 432, height: 640)
-// Drawing and pointer tracking share this bottom-right anchor, even on tall displays.
+// Drawing and hit testing use the same 640-point, bottom-aligned coordinate space.
 enum DockLayout {
   static let trailing: CGFloat = 22
   static let bottom: CGFloat = 21
@@ -10,7 +10,6 @@ enum DockLayout {
   static let height: CGFloat = 41
   static let frame = CGRect(
     x: size.width - trailing - width, y: size.height - bottom - height, width: width, height: height)
-  static let collapseFrame = CGRect(x: frame.maxX - 104, y: frame.minY, width: 104, height: height)
   static let panelInset = bottom + height + 11
 }
 enum InboxLayout {
@@ -117,7 +116,9 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     didSet { updateRangePreview() }
   }
   @Published var room: CGFloat = size.height
-  var canvasHeight: CGFloat { max(size.height, StackGrid.heightLimit(room) + 116) }
+  @Published var opensRight = false
+  @Published var opensDown = false
+  var canvasHeight: CGFloat { min(room, max(size.height, StackGrid.heightLimit(room) + 116)) }
   // Keep pointer hit testing in sync without redrawing every card on each scroll event.
   private var gridScrollY: CGFloat?
   func didScroll(_ y: CGFloat, batch: Batch) {
@@ -224,17 +225,26 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
   }
   var floating: Batch? { mode == 0 ? pending : nil }
   func stickyRect(_ b: Batch) -> CGRect {
-    let dock = DockLayout.frame
+    let dock = compactFrame
     if b.shots.count > 1 {
-      // Center the whole offset fan (15 points to the right), leaving room for Collapse.
-      return CGRect(x: dock.midX - 7.5 - 39.5, y: dock.minY - 22 - 172, width: 79, height: 172)
+      // The grid grows up and left from its last card. Shift that card
+      // inward before unfolding on the opposite edges of the display.
+      var card = CGRect(x: dock.midX - 47, y: dock.minY - 22 - 172, width: 79, height: 172)
+      if opensDown { card.origin.y = dock.maxY + 22 }
+      if alternative {
+        let grid = StackGrid(count: b.shots.count, card: card, room: room)
+        if opensRight { card.origin.x += grid.bounds.width - card.width }
+        if opensDown { card.origin.y += grid.bounds.height - card.height }
+      }
+      return card
     }
     let r = ratio(b.shots[0])
     let h = min(149, 172 / r)
     let w = max(76, h * r)
     let height = max(76, h)
-    let x = min(dock.midX - w / 2, dock.maxX - w)
-    return CGRect(x: x, y: dock.minY - 14 - height, width: w, height: height)
+    let x = opensRight ? max(dock.midX - w / 2, dock.minX) : min(dock.midX - w / 2, dock.maxX - w)
+    let y = opensDown ? dock.maxY + 14 : dock.minY - 14 - height
+    return CGRect(x: x, y: y, width: w, height: height)
   }
   func announce(_ b: Batch) {
     settle?.cancel()
@@ -312,10 +322,30 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
   }
   var stackBar: CGRect? {
     guard mode == 0, unfolded, choosing else { return nil }
-    let dock = DockLayout.frame
-    return CGRect(x: dock.minX - 296, y: dock.minY, width: 286, height: dock.height)
+    let dock = compactFrame
+    return CGRect(x: opensRight ? dock.maxX + 10 : dock.minX - 296,
+                  y: dock.minY, width: 286, height: dock.height)
   }
-  var dockFrame: CGRect { mode == 2 ? DockLayout.collapseFrame : DockLayout.frame }
+  var compactFrame: CGRect {
+    var dock = DockLayout.frame
+    if opensRight { dock.origin.x = DockLayout.trailing }
+    if opensDown { dock.origin.y = size.height - canvasHeight + DockLayout.bottom }
+    return dock
+  }
+  var dockFrame: CGRect {
+    var dock = compactFrame
+    if mode == 2 {
+      if !opensRight { dock.origin.x -= 16 }
+      dock.size.width += 16
+    }
+    return dock
+  }
+  var inboxFrame: CGRect {
+    let dock = compactFrame
+    return CGRect(x: opensRight ? dock.minX : dock.maxX - 360,
+                  y: opensDown ? dock.maxY + 11 : dock.minY - 11 - panelHeight,
+                  width: 360, height: panelHeight)
+  }
   func hit(_ p: CGPoint) -> Bool {
     if let bar = stackBar, Capsule().path(in: bar).contains(p) { return true }
     if Capsule().path(in: dockFrame).contains(p) { return true }
@@ -331,10 +361,7 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
       }
     }
     if mode == 2 {
-      let inbox = CGRect(
-        x: DockLayout.frame.maxX - 360, y: size.height - DockLayout.panelInset - panelHeight,
-        width: 360, height: panelHeight)
-      return RoundedRectangle(cornerRadius: 26, style: .continuous).path(in: inbox).contains(p)
+      return RoundedRectangle(cornerRadius: 26, style: .continuous).path(in: inboxFrame).contains(p)
     }
     return false
   }
