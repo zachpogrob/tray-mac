@@ -55,6 +55,9 @@ final class TrayPanel: NSPanel {
   private var dismissalMonitors = [Any]()
   var item: NSStatusItem!
   let quiet = QuietAirDrop()
+  var phoneLink: PhoneLink?
+  var phoneWindow: TrayPanel?
+  lazy var phoneSetup = PhoneSetup(owner: self)
   var intake: Intake?
   var blocked = Set<URL>()
   var generation = 0
@@ -100,6 +103,7 @@ final class TrayPanel: NSPanel {
       return
     }
     started = true
+    phoneSetup.restore()
     let history = History(defaults: preferences)
     model.history = history
     if welcome == nil { restoreFinderPreference() }
@@ -178,6 +182,7 @@ final class TrayPanel: NSPanel {
     welcome?.cancel()
     welcomeWindow?.orderOut(nil)
     finderCheck?.cancel()
+    phoneLink?.stop()
     quiet.stop()
     intake?.stop()
     stopDismissalMonitoring()
@@ -317,6 +322,7 @@ final class TrayPanel: NSPanel {
     if !NSScreen.screens.contains(screen) { screen = NSScreen.main ?? NSScreen.screens[0] }
     let f = screen.visibleFrame
     if welcome != nil { placeWelcome() }
+    placePhoneSetup()
     model.room = f.height
     tray.setFrame(
       CGRect(x: f.maxX - size.width, y: f.minY, width: size.width, height: model.canvasHeight),

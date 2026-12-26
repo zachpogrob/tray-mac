@@ -42,6 +42,12 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/zachpogrob/tray-mac.git
 
 The command builds the new version, closes Tray, backs up the old app and reopens Tray with your settings. You can delete the original source folder. If macOS asks for folder access again, allow the folders you want Tray to watch.
 
+## iPhone Screenshots (Beta)
+
+Choose **iPhone Screenshots… → Set Up iPhone** in Tray’s menu bar. Follow the guide to add **Send to Tray** from iCloud Drive and set it to run when you save a screenshot to Photos. Turn on **Auto-Copy** to paste the latest one on your Mac.
+
+You’ll need iOS 27 or later, iCloud Drive on the same Apple Account, and both devices on the same Wi-Fi. Setup downloads a 4 MB receiver from this GitHub release and checks it against a digest in Tray. Screenshots go directly to your Mac over encrypted Wi-Fi and are saved in Downloads. Keep Pair.txt private. [Setup, privacy and disconnect instructions](Phone/README.md)
+
 ## Using Tray
 
 Click the capsule in the bottom-right corner to reopen recent captures. Hover over a thumbnail and click its circle to select it, then drag the whole selection or press ⌘C. Drag an AirDrop batch by its header.

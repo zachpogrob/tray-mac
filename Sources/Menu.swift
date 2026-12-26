@@ -67,6 +67,9 @@ extension Controller {
     copy.target = self
     copy.state = model.autoCopy ? .on : .off
     copy.toolTip = "Copy only the latest Mac screenshot or the whole AirDrop batch, even when Tray is hidden."
+    let phone = root.addItem(withTitle: "iPhone Screenshots…", action: #selector(showPhoneSetup), keyEquivalent: "")
+    phone.target = self
+    phone.state = phoneSetup.connected ? .on : .off
     let finder = root.addItem(
       withTitle: Self.dismissTitle, action: #selector(toggleFinder), keyEquivalent: "")
     finder.target = self
