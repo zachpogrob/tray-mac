@@ -89,10 +89,17 @@ import UniformTypeIdentifiers
   }
   @MainActor static func test() async throws {
     let windowCheck = DropWindow(started: 10, existing: [42, 65], files: [])
-    precondition(windowCheck.candidates([42, 65, 77], at: 10.1, idle: 1) == [77])
-    precondition(windowCheck.candidates([42, 65], at: 10.1, idle: 2).isEmpty)
-    precondition(windowCheck.candidates([77], at: 10.1, idle: 0.01).isEmpty)
-    precondition(windowCheck.candidates([77], at: 11.3, idle: 2).isEmpty)
+    precondition(windowCheck.candidates([42, 65, 77], at: 10.1) == [77])
+    precondition(windowCheck.candidates([42, 65], at: 10.1).isEmpty)
+    precondition(windowCheck.candidates([77], at: 14.5) == [77], "Finder can be slow")
+    precondition(windowCheck.candidates([77], at: 15.1).isEmpty)
+    let photo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".heic")
+    try Data("photo".utf8).write(to: photo)
+    let dated = DropWindow(started: 10, existing: [], files: [Original(photo)!])
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1e9)], ofItemAtPath: photo.path)
+    precondition(dated.landed == [photo] && !dated.files.first!.current, "Lost a photo whose date was set late")
+    try FileManager.default.removeItem(at: photo)
+    precondition(dated.landed.isEmpty)
     var scriptError: NSDictionary?
     precondition(QuietAirDrop.script?.compileAndReturnError(&scriptError) == true, "Finder script did not compile")
     print("PASS Finder safeguards for existing windows, user interaction, expired drops and script compilation")
@@ -214,6 +221,24 @@ import UniformTypeIdentifiers
     let copy = m.groups[0].shots + group + [Shot(heic, id: 999, phone: true)]
     precondition(Transfer.write(Transfer.prepare(copy.map(\.file))!, to: board))
     try verify(board, copy)
+    // What a terminal pastes: every file, once, in order. One image alone carries no text.
+    precondition(board.string(forType: .string) == Transfer.paths(copy.map(\.file.url)))
+    precondition(Transfer.paths([URL(fileURLWithPath: "/a b/it's (1) & $x;é.png")]) == "/a\\ b/it\\'s\\ \\(1\\)\\ \\&\\ \\$x\\;é.png ")
+    precondition(Transfer.write(Transfer.prepare([copy[0].file])!, to: board) && board.string(forType: .string) == nil)
+    print("PASS a batch pastes into a terminal as its file paths")
+    // Copied never waits for a big photo's PNG, and other apps still get a full-size one.
+    for (n, name) in ["big.jpg", "big.heic"].enumerated() {
+      let photo = Shot(try fixture(root.appendingPathComponent(name), 3840, 2160, 5), id: 1000 + n, phone: true)
+      let start = CACurrentMediaTime()
+      m.copy([photo], board: board)
+      while !m.confirmed([photo]), CACurrentMediaTime() - start < 3 {
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      let took = Int((CACurrentMediaTime() - start) * 1000)
+      precondition(took < 200, "\(name) took \(took) ms")
+      try verify(board, [photo])
+      print("PASS \(name) copied in \(took) ms")
+    }
     let next = Model()
     next.restore(history.restore())
     precondition(next.all.map(\.file) == m.all.map(\.file))

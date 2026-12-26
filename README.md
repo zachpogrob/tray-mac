@@ -75,7 +75,7 @@ The automatic tour uses sample images and leaves your clipboard alone. Click or 
 
 ## Files and privacy
 
-Tray looks for new images while it runs. It stores recent file references locally and leaves originals in place. Copy provides original image data and file URLs. Drag uses the original files. The receiving app decides how to handle them. Removing an item from Tray leaves the file on disk.
+Tray looks for new images while it runs. It stores recent file references locally and leaves originals in place. Copy provides original image data and file URLs. A batch also pastes into a terminal, as the paths of its files. Drag uses the original files. The receiving app decides how to handle them. Removing an item from Tray leaves the file on disk.
 
 With **Show in Tray** on, Tray reads remote images from Universal Clipboard to identify screenshots. It caches the PNGs it recognizes for about 24 hours, up to 200 files, outside Downloads. Drag one to a folder to keep it. Cropped images or rapid clipboard changes can cause missed screenshots.
 
