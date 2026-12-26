@@ -101,7 +101,7 @@ import SwiftUI
           m.receive([mac], phone: false)
         case .open:
           m.show()
-          if m.panelHeight >= 446, let batch = m.groups.first(where: { $0.phone }) {
+          if m.panelHeight - InboxLayout.footer >= 446, let batch = m.groups.first(where: { $0.phone }) {
             m.toggleBatch(batch.id)
           }
         case .grab:
@@ -145,6 +145,7 @@ extension Controller {
     let tour = WelcomeTour(
       folders: folders, theme: model.theme, delay: delay, resources: Bundle.main.resourceURL)
     welcome = tour
+    updateMenuIcon()
     let view = WelcomeView(
       tour: tour, setup: { [weak self] in self?.setUpFolders() },
       later: { [weak self] in self?.finishWelcome() },
@@ -212,6 +213,7 @@ extension Controller {
     welcomeWindow?.contentView = nil
     welcomeWindow = nil
     if !menuOpen { item.menu = trayMenu() }
+    updateMenuIcon()
     guard started else {
       item.button?.toolTip = "Tray · Set Up Tray…"
       return
