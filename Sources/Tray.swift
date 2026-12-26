@@ -222,6 +222,26 @@ struct Thumb: View {
       }
   }
 }
+private let trashRed = Color(red: 0.84, green: 0.15, blue: 0.13)
+struct TrashButton: View {
+  let items: [Shot]
+  var diameter: CGFloat = 24
+  let act: () -> Void
+  @State private var hovered = false
+  var body: some View {
+    let label = Model.trashLabel(items)
+    Button(action: act) {
+      Image(systemName: "trash").font(.system(size: diameter * 0.46, weight: .semibold))
+        .foregroundStyle(hovered ? .white : .black.opacity(0.84))
+        .frame(width: diameter, height: diameter)
+        .background(
+          hovered ? trashRed : .white.opacity(0.9), in: Circle()
+        )
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+    }.buttonStyle(Tactile()).help(label).accessibilityLabel(label)
+      .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside } }
+  }
+}
 private struct SelectionBar: View {
   @ObservedObject var m: Model
   var body: some View {
@@ -248,6 +268,7 @@ private struct SelectionBar: View {
       }
       Spacer(minLength: 0)
       if count > 0 {
+        TrashButton(items: m.chosen, diameter: 30) { m.trash(m.chosen) }.padding(.trailing, 2)
         Button {
           m.copy(m.chosen)
         } label: {
@@ -845,6 +866,34 @@ private struct DockControl: View {
       .padding(.bottom, DockLayout.bottom).zIndex(3)
   }
 }
+private struct Notice: View {
+  @ObservedObject var m: Model
+  let message: String
+  var body: some View {
+    let undo = m.trashed != nil
+    HStack(spacing: 12) {
+      Text(message).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
+      if undo {
+        Button {
+          m.undoTrash()
+        } label: {
+          Text("Undo").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 12).frame(height: 27).background(actionBlue, in: Capsule())
+        }.buttonStyle(Tactile()).accessibilityLabel("Undo")
+      }
+    }
+    .padding(.leading, undo ? 14 : 12).padding(.trailing, undo ? 6 : 12)
+    .frame(height: 39).background(.regularMaterial, in: Capsule())
+    .allowsHitTesting(undo)
+    .onHover { m.overNotice = $0 && undo }
+    .onGeometryChange(for: CGRect.self) {
+      $0.frame(in: .named("tray"))
+    } action: {
+      // Hit testing measures from the original 640-point canvas.
+      m.noticeRect = $0.offsetBy(dx: 0, dy: size.height - m.canvasHeight)
+    }
+  }
+}
 struct Tray: View {
   @ObservedObject var m: Model
   var entrance: AnyTransition {
@@ -860,9 +909,8 @@ struct Tray: View {
         Gallery(m: m).padding(.bottom, DockLayout.panelInset).transition(entrance)
       }
       if let message = m.notice {
-        Text(message).font(.system(size: 13, weight: .medium)).padding(12).background(
-          .regularMaterial, in: Capsule()
-        ).padding(.bottom, m.mode == 2 ? m.panelHeight + 85 : 305).allowsHitTesting(false)
+        Notice(m: m, message: message).padding(.bottom, m.noticeBottom)
+          .transition(m.reduced ? .opacity : .offset(y: 8).combined(with: .opacity))
       }
       if let bar = m.stackBar {
         SelectionBar(m: m)
@@ -878,6 +926,7 @@ struct Tray: View {
     }.padding(.trailing, DockLayout.trailing).frame(
       width: size.width, height: m.canvasHeight, alignment: .bottomTrailing
     )
+    .coordinateSpace(name: "tray")
     .environment(\.colorScheme, .light)
   }
 }

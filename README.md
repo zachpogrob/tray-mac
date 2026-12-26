@@ -75,7 +75,7 @@ The automatic tour uses sample images and leaves your clipboard alone. Click or 
 
 ## Files and privacy
 
-Tray looks for new images while it runs. It stores recent file references locally and leaves originals in place. Copy provides original image data and file URLs. Drag uses the original files. The receiving app decides how to handle them. Removing an item from Tray leaves the file on disk.
+Tray looks for new images while it runs. It stores recent file references locally and leaves originals in place. Copy provides original image data and file URLs. Drag uses the original files. The receiving app decides how to handle them. Right-click any image to open it, copy it, show it in Finder, or remove it from Tray without touching the file. **Move to Trash**, in the menu or beside Copy when images are selected, moves the original to the macOS Trash. Both can be undone for a few seconds.
 
 With **Show in Tray** on, Tray reads remote images from Universal Clipboard to identify screenshots. It caches the PNGs it recognizes for about 24 hours, up to 200 files, outside Downloads. Drag one to a folder to keep it. Cropped images or rapid clipboard changes can cause missed screenshots.
 
