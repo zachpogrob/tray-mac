@@ -6,23 +6,23 @@ Keep Mac screenshots and AirDropped images handy. Copy or drag a whole batch at 
 
 ## Install Tray
 
-Requires an Apple silicon Mac running macOS 26 or later.
+Requires Apple silicon and macOS 26 or later. Check **Apple menu → About This Mac**.
 
-1. Press **⌘ Space**, type **Terminal**, and press **Return**.
-2. Copy the line below, paste it into Terminal, and press **Return**.
+1. Press **⌘ Space**, type **Terminal**, then press **Return**.
+2. Copy this line, paste it into Terminal (**⌘V**), and press **Return** to install Tray.
 
    ```sh
    git clone https://github.com/zachpogrob/tray-mac.git && cd tray-mac && bash build.sh install
    ```
 
-   If your Mac asks to install Apple's **Command Line Tools**, finish installing them, then run the same line again.
+   If asked to install developer tools, click **Install**. When it finishes, repeat step 2.
 
-3. Tray opens automatically. Click **Set up folder access**, then **Allow** when macOS asks about your screenshot folder and Downloads. If both use Downloads, you'll see just one folder.
-
-The command downloads the source, builds Tray on your Mac, and installs it in `~/Applications`.
+3. When Tray opens, click **Set up folder access**, then **Allow** for each folder.
 
 <details>
 <summary>Having trouble installing?</summary>
+
+The command downloads the source, builds Tray on your Mac, and installs it in `~/Applications`.
 
 - **Missing developer tools?** Run `xcode-select --install` in Terminal. Tray needs Xcode or the Command Line Tools with the macOS 26 SDK or newer.
 - **Already downloaded the source?** If Terminal says `tray-mac` already exists, open Terminal in the Tray source folder and run `bash build.sh install` there.
