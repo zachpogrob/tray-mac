@@ -46,6 +46,11 @@ final class TrayPanel: NSPanel {
   #endif
   private(set) lazy var trayHidden = preferences.bool(forKey: "trayHidden")
   lazy var delay = PreviewDelay.read(preferences)
+  private(set) lazy var menuIconHidden = preferences.bool(forKey: "menuIconHidden")
+  // With both the icon and the tray hidden there would be no way back in, so the icon returns.
+  var menuIconVisible: Bool { !menuIconHidden || trayHidden || needsSetup || welcome != nil }
+  func updateMenuIcon() { item?.isVisible = menuIconVisible }
+  var menuClosedAt = -Double.infinity
   var idleDeadline: (id: Int, time: CFTimeInterval)?
   var menuOpen = false
   let model = Model()
@@ -58,6 +63,9 @@ final class TrayPanel: NSPanel {
   var phoneWindow: TrayPanel?
   lazy var phoneSetup = PhoneSetup(owner: self)
   var intake: Intake?
+  #if TESTS
+    var menuOpened: ((NSMenu) -> Void)?
+  #endif
   var blocked = Set<URL>()
   var generation = 0
   var peekTask: Task<Void, Never>?
@@ -79,6 +87,7 @@ final class TrayPanel: NSPanel {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     model.theme = TrayTheme.read(preferences)
+    model.side = TraySide.read(preferences)
     model.autoCopy = preferences.bool(forKey: Self.autoCopyKey)
     model.host = self
     screen = NSScreen.main ?? NSScreen.screens[0]
@@ -87,6 +96,7 @@ final class TrayPanel: NSPanel {
     item.button?.image = NSImage(
       systemSymbolName: "rectangle.stack", accessibilityDescription: "Tray")
     item.menu = trayMenu()
+    updateMenuIcon()
     NotificationCenter.default.addObserver(
       self, selector: #selector(adjust), name: NSApplication.didChangeScreenParametersNotification,
       object: nil)
@@ -305,6 +315,34 @@ final class TrayPanel: NSPanel {
       tray.orderFrontRegardless()
     }
     item?.menu = trayMenu()
+    updateMenuIcon()
+  }
+  @objc func toggleMenuIcon() {
+    menuIconHidden.toggle()
+    preferences.set(menuIconHidden, forKey: "menuIconHidden")
+    item?.menu = trayMenu()
+    updateMenuIcon()
+    if menuIconHidden && !trayHidden { model.warn("Icon hidden. Settings are in the Inbox.") }
+  }
+  // The same menu as the menu bar icon, above the Settings button so it never covers it.
+  func showSettings() {
+    // The click that closes the menu must not open it again.
+    guard !menuOpen, CACurrentMediaTime() - menuClosedAt > 0.25 else { return }
+    DispatchQueue.main.async { [self] in
+      guard model.mode == 2, !menuOpen else { return }
+      let menu = trayMenu()
+      let corner = tray.convertPoint(
+        toScreen: NSPoint(
+          x: model.inboxFrame.maxX - 13, y: DockLayout.panelInset + InboxLayout.footer / 2 + 19))
+      menu.popUp(
+        positioning: nil,
+        at: NSPoint(x: corner.x - menu.size.width, y: corner.y + menu.size.height), in: nil)
+    }
+  }
+  // Opening Tray again from Applications or Spotlight always brings it up.
+  func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    if needsSetup { presentWelcome() } else if welcome == nil { inbox() }
+    return false
   }
   @objc func inbox() {
     if trayHidden { toggleTrayVisibility() }
@@ -324,7 +362,10 @@ final class TrayPanel: NSPanel {
     placePhoneSetup()
     model.room = f.height
     tray.setFrame(
-      CGRect(x: f.maxX - size.width, y: f.minY, width: size.width, height: model.canvasHeight),
+      // Sit at the true screen edge, beside the Dock, instead of above it.
+      CGRect(
+        x: model.side == .right ? f.maxX - size.width : f.minX, y: screen.frame.minY,
+        width: size.width, height: model.canvasHeight),
       display: true)
     if !trayHidden && welcome == nil && !needsSetup {
       track()

@@ -106,6 +106,8 @@ import UniformTypeIdentifiers
       pref.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: root)
     }
+    try await checkSide(root: root)
+    try await checkSettings(root: root, pref: pref)
     try await checkInbox(root: root, board: board, pref: pref)
     if ProcessInfo.processInfo.environment["TRAY_INBOX_ONLY"] == "1" { return }
     let mac = try fixture(root.appendingPathComponent("Screenshot – A.png"), 3456, 2234, 1)
@@ -235,7 +237,7 @@ import UniformTypeIdentifiers
     c.checkIdle(hovering: false, now: 93.99)
     precondition(m.floating != nil)
     c.checkIdle(hovering: false, now: 94)
-    precondition(m.floating == nil && m.all.count == 10)
+    precondition(m.floating == nil && m.resting && m.all.count == 10)
     let change = board.changeCount
     m.copy(group, board: board)
     try Data("replaced".utf8).write(to: group[0].file.url, options: .atomic)

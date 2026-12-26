@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import QuartzCore
+import SwiftUI
 
 enum PreviewDelay: Int, CaseIterable {
   case ten = 10
@@ -42,6 +43,11 @@ extension Controller {
       action: #selector(toggleTrayVisibility), keyEquivalent: "")
     visibility.target = self
     visibility.toolTip = "Screenshots and AirDrops still collect in the Inbox while hidden."
+    let icon = root.addItem(
+      withTitle: menuIconHidden ? "Show Menu Bar Icon" : "Hide Menu Bar Icon",
+      action: #selector(toggleMenuIcon), keyEquivalent: "")
+    icon.target = self
+    icon.toolTip = "Settings stay in the corner of the Inbox."
     let themes = NSMenu(title: "Theme")
     for theme in TrayTheme.allCases {
       let choice = themes.addItem(
@@ -51,6 +57,15 @@ extension Controller {
       choice.state = theme == model.theme ? .on : .off
     }
     root.addItem(withTitle: themes.title, action: nil, keyEquivalent: "").submenu = themes
+    let sides = NSMenu(title: "Position")
+    for side in TraySide.allCases {
+      let choice = sides.addItem(
+        withTitle: side.rawValue, action: #selector(changeSide(_:)), keyEquivalent: "")
+      choice.target = self
+      choice.representedObject = side
+      choice.state = side == model.side ? .on : .off
+    }
+    root.addItem(withTitle: sides.title, action: nil, keyEquivalent: "").submenu = sides
     let submenu = NSMenu(title: "Hide Preview After")
     for option in PreviewDelay.allCases {
       let choice = submenu.addItem(
@@ -143,47 +158,67 @@ extension Controller {
     model.theme = theme
     preferences.set(theme.rawValue, forKey: TrayTheme.key)
     sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
+    item?.menu = trayMenu()  // The change may have come from the Inbox instead.
+  }
+  @objc func changeSide(_ sender: NSMenuItem) {
+    guard let side = sender.representedObject as? TraySide else { return }
+    model.hot = nil
+    model.departing = nil
+    model.side = side
+    preferences.set(side.rawValue, forKey: TraySide.key)
+    sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
+    item?.menu = trayMenu()
+    adjust()
   }
   static let autoCopyKey = "autoCopy"
   @objc func toggleAutoCopy(_ sender: NSMenuItem) {
     model.autoCopy.toggle()
     preferences.set(model.autoCopy, forKey: Self.autoCopyKey)
     sender.state = model.autoCopy ? .on : .off
+    item?.menu = trayMenu()
   }
   @objc func changeDelay(_ sender: NSMenuItem) {
     guard let choice = PreviewDelay(rawValue: sender.tag) else { return }
     delay = choice
     preferences.set(choice.rawValue, forKey: PreviewDelay.key)
     sender.menu?.items.forEach { $0.state = $0.tag == choice.rawValue ? .on : .off }
+    item?.menu = trayMenu()
+    withAnimation(model.small) { model.thumbsHidden = false }
     idleDeadline = nil
   }
   func menuWillOpen(_ menu: NSMenu) {
     menuOpen = true
+    #if TESTS
+      menuOpened?(menu)
+    #endif
     if welcome?.playing == true { finishWelcome() }
     idleDeadline = nil
   }
   func menuDidClose(_ menu: NSMenu) {
     menuOpen = false
+    menuClosedAt = CACurrentMediaTime()
     idleDeadline = nil
   }
 
   // One monotonic deadline, checked by the existing pointer tracker.
   // A completed interaction or replacement always gets a fresh interval.
   func checkIdle(hovering: Bool, now: CFTimeInterval = CACurrentMediaTime()) {
-    guard delay != .never, let batch = model.floating, !model.unfolded,
+    guard delay != .never, model.mode == 0, let newest = model.groups.first, !model.unfolded,
+      model.floating != nil || !model.thumbsHidden,
       !hovering, !menuOpen, !GrabView.dragging, model.pressed == nil,
       preview == nil
     else {
       idleDeadline = nil
       return
     }
-    guard let due = idleDeadline, due.id == batch.id else {
-      idleDeadline = (batch.id, now + Double(delay.rawValue))
+    guard let due = idleDeadline, due.id == newest.id else {
+      idleDeadline = (newest.id, now + Double(delay.rawValue))
       return
     }
     if now >= due.time {
       idleDeadline = nil
-      model.tuckAway(batch.id)
+      model.tuckAway(newest.id)
+      model.hideThumbs()
     }
   }
 }
