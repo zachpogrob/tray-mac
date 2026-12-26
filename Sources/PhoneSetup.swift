@@ -78,6 +78,7 @@ extension Controller {
     revision += 1
     watcher?.cancel()
     watcher = nil
+    owner?.model.endClipStack()
     enabled = on
     issue = nil
     owner?.item?.menu?.item(withTitle: "iPhone Screenshots…")?.state = on ? .on : .off
@@ -92,7 +93,9 @@ extension Controller {
         guard let event = reader.poll(board) else { return }
         DispatchQueue.main.async { [weak self] in
           guard let self, let c = self.owner, token == self.revision, self.enabled else {
-            if case .image(let item, _) = event, item.file.current { unlink(item.file.url.path) }
+            if case .images(let items, _) = event {
+              for item in items where item.file.current { unlink(item.file.url.path) }
+            }
             return
           }
           switch event {
@@ -101,15 +104,12 @@ extension Controller {
               "Allow paste access for Tray in System Settings, then take a new screenshot."
           case .storage:
             self.issue = "Tray couldn’t cache this screenshot. Check available storage."
-          case .image(let item, let n):
-            guard c.model.clipboard.changeCount == n else {
-              if item.file.current { unlink(item.file.url.path) }
-              return
-            }
+          case .images(let items, let n):
+            let stillCurrent = c.model.clipboard.changeCount == n
             if c.welcome?.playing == true { c.finishWelcome() }
             self.received = true
             self.issue = nil
-            c.model.receive([item], phone: true, alreadyCopied: true)
+            c.model.receiveClip(items, stillCurrent: stillCurrent)
             c.track()
             self.queue.async { [cache = self.cache] in cache.clean() }
           }

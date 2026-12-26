@@ -57,7 +57,9 @@ You’ll need iOS 27+, iCloud Drive for Shortcuts and nearby devices using the s
 
 Take a test screenshot and swipe away the preview. It should appear above the Mac capsule. Tray’s **Auto-Copy** setting only affects Mac screenshots and AirDrops.
 
-Every screenshot saved to Photos replaces your clipboard, even when Tray is closed. Turn off the automation on iPhone to stop copying. [Setup, privacy and troubleshooting](Phone/README.md)
+Take several screenshots while the preview is visible and they stack together. ⌘V pastes the latest iPhone delivery, which may include several images. To use the whole stack, drag it or hover and click the copy button (for example, **Copy 3**). Dismiss the preview to start fresh.
+
+While the automation is on, screenshots saved to Photos replace your clipboard even when Tray is closed. Turn off the automation on iPhone to stop copying. [Setup, privacy and troubleshooting](Phone/README.md)
 
 ## Using Tray
 

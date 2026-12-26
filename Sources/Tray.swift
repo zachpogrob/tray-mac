@@ -48,7 +48,7 @@ struct Actions: View {
     )
     let id = items[0].id
     let small = height < 104
-    let scope = items.count > 1 ? "latest AirDrop (\(items.count) images)" : "screenshot"
+    let scope = items.count > 1 ? "latest stack (\(items.count) images)" : "screenshot"
     ZStack(alignment: .topLeading) {
       ZStack {
         if checked {
@@ -208,7 +208,7 @@ struct Thumb: View {
         }
       }.accessibilityLabel(
         source == 3
-          ? (items.count > 1 ? "Open latest AirDrop" : "Preview latest screenshot")
+          ? (items.count > 1 ? "Open latest stack" : "Preview latest screenshot")
           : source == 0
             ? (shot.phone ? "iPhone screenshot" : "Mac screenshot")
             : (source == 1 ? "Browse Mac" : "Browse incoming images"))

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import CryptoKit
 import ImageIO
 
@@ -52,7 +53,7 @@ struct PhoneCache {
 }
 
 // Handoff marks remote items today. This is a hint, not a documented origin guarantee.
-// Only read image representations. Don't touch password, transient, file or local copies.
+// Only import PNG data. Ignore concealed, transient, file and local items.
 final class PhoneClipboard {
   static let remote = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
   static let label = NSPasteboard.PasteboardType("link.contentkit.name")
@@ -82,7 +83,7 @@ final class PhoneClipboard {
   private let cache: PhoneCache
   private var generation: Int
   private var attempt = 0
-  private var lastDigest: SHA256.Digest?
+  private var lastDigests: [SHA256.Digest] = []
   private var lastTime: TimeInterval = 0
   private var fetchedLabel = false
   private var done = true
@@ -93,9 +94,50 @@ final class PhoneClipboard {
     generation = starting
   }
 
+  // AppKit can cache the pre-transfer list for this changeCount, even if we
+  // reopen the pasteboard by name. After AppKit resolves the promised type,
+  // query a synchronized Pasteboard snapshot for the actual item identifiers.
+  private struct Snapshot {
+    let board: Pasteboard
+    let images: [PasteboardItemID]
+
+    init?(_ name: NSPasteboard.Name) {
+      var handle: Pasteboard?
+      guard PasteboardCreate(name.rawValue as CFString, &handle) == noErr, let handle else {
+        return nil
+      }
+      PasteboardSynchronize(handle)
+      var count = 0
+      guard PasteboardGetItemCount(handle, &count) == noErr, count > 0 else { return nil }
+      var remote = false
+      var ids = [PasteboardItemID]()
+      for index in 1...count {
+        var item: PasteboardItemID?
+        var flavors: CFArray?
+        guard PasteboardGetItemIdentifier(handle, index, &item) == noErr, let item,
+          PasteboardCopyItemFlavors(handle, item, &flavors) == noErr,
+          let names = flavors as? [String] else { return nil }
+        let types = Set(names.map { NSPasteboard.PasteboardType($0) })
+        guard PhoneClipboard.skip.isDisjoint(with: types) else { return nil }
+        remote = remote || types.contains(PhoneClipboard.remote)
+        if types.contains(.png) { ids.append(item) }
+      }
+      guard remote else { return nil }
+      board = handle
+      images = ids
+    }
+
+    func png(_ id: PasteboardItemID) -> Data? {
+      var bytes: CFData?
+      guard PasteboardCopyItemFlavorData(board, id, "public.png" as CFString, &bytes) == noErr
+      else { return nil }
+      return bytes as Data?
+    }
+  }
+
   // Run on one background queue. Resolving a promised Handoff image can block.
   enum Event {
-    case image(Incoming, Int)
+    case images([Incoming], Int)
     case denied, storage
   }
   func poll(_ board: NSPasteboard) -> Event? {
@@ -116,8 +158,6 @@ final class PhoneClipboard {
       return nil
     }
     guard types.contains(.png) || types.contains(Self.label) else { return nil }
-    // Give Shortcuts time to finish publishing image types before querying an early label.
-    if !types.contains(.png) && attempt < 3 { return nil }
     if board.accessBehavior == .alwaysDeny {
       done = true
       if denied { return nil }
@@ -130,41 +170,62 @@ final class PhoneClipboard {
       done = true
       return nil
     }
-    // Shortcuts sometimes advertises only a label first. Ask for PNG, then check
-    // additional items. Never interpret a label as an image or copy it locally.
-    var result: Data?
-    if types.contains(.png) || !fetchedLabel {
-      fetchedLabel = true
-      result = board.data(forType: .png)
-    }
-    if result == nil, n == board.changeCount,
-      let item = items.first(where: { $0.types.contains(.png) })
-    {
-      result = item.data(forType: .png)
-    }
-    guard let bytes = result else {
-      if board.accessBehavior == .alwaysDeny
-        || (board.accessBehavior == .ask && types.contains(.png))
-      {
-        done = true
-        return .denied
-      }
-      return nil
-    }
-    done = true
-    guard board.changeCount == n, Self.screenshot(bytes) else { return nil }
-    let digest = SHA256.hash(data: bytes)
-    let now = ProcessInfo.processInfo.systemUptime
-    guard digest != lastDigest || now - lastTime > 5 else { return nil }
-    do {
-      let item = try cache.save(bytes)
-      guard n == board.changeCount else {
-        if item.file.current { unlink(item.file.url.path) }
+    // Resolving the first promised type can reveal multiple screenshots under
+    // the SAME changeCount. Throw away the pre-fetch snapshot and enumerate again.
+    if let first = items.first(where: { $0.types.contains(.png) }) {
+      guard first.data(forType: .png) != nil else {
+        if board.accessBehavior == .alwaysDeny || board.accessBehavior == .ask {
+          done = true
+          return .denied
+        }
         return nil
       }
-      lastDigest = digest
-      lastTime = now
-      return .image(item, n)
-    } catch { return .storage }
+    } else if !fetchedLabel {
+      guard types == [Self.label, Self.remote], items.count == 1,
+        board.data(forType: Self.label) != nil else { return nil }
+      fetchedLabel = true
+    }
+    guard n == board.changeCount, let snapshot = Snapshot(board.name),
+      !snapshot.images.isEmpty, n == board.changeCount else { return nil }
+    var incoming = [Incoming]()
+    var digests = [SHA256.Digest]()
+    var keep = false
+    defer {
+      if !keep {
+        for item in incoming where item.file.current { unlink(item.file.url.path) }
+      }
+    }
+    // Shortcuts supplies a burst in capture order. Save oldest first so cache
+    // eviction and the newest-first presentation agree.
+    for image in snapshot.images.suffix(History.limit) {
+      guard n == board.changeCount else { break }
+      let data = snapshot.png(image)
+      guard n == board.changeCount else { break }
+      guard let data, !data.isEmpty else {
+        if board.accessBehavior == .alwaysDeny || board.accessBehavior == .ask {
+          done = true
+          return .denied
+        }
+        // A promised item may need another tick. Avoid publishing a partial stack.
+        if !done { return nil }
+        continue
+      }
+      guard Self.screenshot(data) else { continue }
+      let digest = SHA256.hash(data: data)
+      do {
+        incoming.append(try cache.save(data))
+        digests.append(digest)
+      } catch {
+        done = true
+        return .storage
+      }
+    }
+    done = true
+    let now = ProcessInfo.processInfo.systemUptime
+    guard !incoming.isEmpty, digests != lastDigests || now - lastTime > 5 else { return nil }
+    lastDigests = digests
+    lastTime = now
+    keep = true
+    return .images(Array(incoming.reversed()), n)
   }
 }

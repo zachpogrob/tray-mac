@@ -70,11 +70,50 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     selected.formIntersection(all.map(\.id))
     updateRangePreview()
   }
-  func receive(_ items: [Incoming], phone: Bool, at now: Date = Date(), alreadyCopied: Bool = false) {
+  // Only a live Tray Clip preview can grow. Never infer the source from phone
+  // dimensions or an old history entry, since AirDrops also contain phone images.
+  private var clipStackID: Int?
+  func endClipStack() { clipStackID = nil }
+
+  func receiveClip(_ items: [Incoming], stillCurrent: Bool, at now: Date = Date()) {
+    guard let incoming = makeGroups(items, phone: true, receivedAt: now).first else { return }
+    if let previous = floating, previous.id == clipStackID,
+      host?.trayHidden != true, previous.shots.count + incoming.shots.count <= History.limit
+    {
+      let stack = Batch(
+        id: previous.id, phone: true, shots: incoming.shots + previous.shots, receivedAt: now)
+      tuck?.cancel()
+      host?.idleDeadline = nil
+      withAnimation(flow) {
+        groups[0] = stack
+        trim()
+        // Spread a new pair once. Preserve expansion and selection on later arrivals.
+        if previous.shots.count == 1 { announce(stack) }
+      }
+      history?.save(groups)
+    } else {
+      present([incoming])
+      clipStackID = incoming.id
+    }
+    // Acknowledge only this delivery. Never overwrite a newer copy.
+    if stillCurrent {
+      if copyingAutomatically { copyTask?.cancel() }
+      acknowledge(incoming.shots.map(\.id), automatic: true)
+    }
+  }
+
+  func receive(_ items: [Incoming], phone: Bool, at now: Date = Date()) {
     // Intake delivers Mac captures individually. If several arrive together, the last wins.
     let arrivals = makeGroups(phone ? items : Array(items.reversed()), phone: phone, receivedAt: now)
     guard let newest = arrivals.first else { return }
-    let replaced = Set(items.map { $0.file.url })
+    endClipStack()
+    present(arrivals)
+    if autoCopy { write(newest.shots, to: clipboard, automatic: true) }
+  }
+
+  private func present(_ arrivals: [Batch]) {
+    guard let newest = arrivals.first else { return }
+    let replaced = Set(arrivals.flatMap { $0.shots.map { $0.file.url } })
     let old = all.filter { replaced.contains($0.file.url) }
     if !old.isEmpty { dismiss(old) }
     if let previous = floating { sendToPill(previous, replacing: true) }
@@ -85,12 +124,6 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
       if host?.trayHidden != true { announce(newest) }
     }
     history?.save(groups)
-    // Only live arrivals copy. Restored history and tutorial samples stay off the clipboard.
-    if alreadyCopied {
-      // Preserve the Universal Clipboard item. Rewriting it would echo it to the phone.
-      if copyingAutomatically { copyTask?.cancel() }
-      acknowledge(newest.shots.map(\.id), automatic: true)
-    } else if autoCopy { write(newest.shots, to: clipboard, automatic: true) }
   }
   @Published var groups: [Batch] = []
   @Published var mode = 0 {  // 0 compact, 2 Inbox
@@ -262,6 +295,7 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
   }
   func tuckAway(_ id: Int) {
     guard id == latestID else { return }
+    endClipStack()
     if let current = floating { sendToPill(current, replacing: false) }
     withAnimation(reduced ? .easeOut(duration: 0.1) : .easeInOut(duration: 0.19)) {
       latestID = nil
@@ -274,6 +308,7 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     guard let b = pending, b.shots.allSatisfy({ s in shots.contains { $0.id == s.id } }) else {
       return
     }
+    endClipStack()
     if !confirm || floating == nil {
       tuckAway(b.id)
       return
