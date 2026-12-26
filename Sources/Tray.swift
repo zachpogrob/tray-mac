@@ -211,7 +211,7 @@ struct Thumb: View {
           ? (items.count > 1 ? "Open latest AirDrop" : "Preview latest screenshot")
           : source == 0
             ? (shot.phone ? "iPhone screenshot" : "Mac screenshot")
-            : (source == 1 ? "Browse Mac" : "Browse AirDrop"))
+            : (source == 1 ? "Browse Mac" : "Browse incoming images"))
       if active && !filmstrip { Actions(m: m, items: items, width: w, height: h, sticky: sticky) }
       if source == 0 { SelectionDot(m: m, shot: shot, w: w, h: h) }
     }.frame(width: w, height: h).contentShape(Rectangle())
@@ -304,7 +304,7 @@ struct Gallery: View {
         HStack(spacing: 0) {
           tab("All", 0)
           tab("Mac", 1)
-          tab("AirDrop", 2)
+          tab("Incoming", 2).help("AirDrops and iPhone screenshots")
         }.padding(2.5)
           .background(glacier ? GlacierGel.ink.opacity(0.105) : .black.opacity(0.033), in: Capsule())
           .overlay {

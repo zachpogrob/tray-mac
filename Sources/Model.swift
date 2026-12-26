@@ -70,7 +70,7 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     selected.formIntersection(all.map(\.id))
     updateRangePreview()
   }
-  func receive(_ items: [Incoming], phone: Bool, at now: Date = Date()) {
+  func receive(_ items: [Incoming], phone: Bool, at now: Date = Date(), alreadyCopied: Bool = false) {
     // Intake delivers Mac captures individually. If several arrive together, the last wins.
     let arrivals = makeGroups(phone ? items : Array(items.reversed()), phone: phone, receivedAt: now)
     guard let newest = arrivals.first else { return }
@@ -86,7 +86,11 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     }
     history?.save(groups)
     // Only live arrivals copy. Restored history and tutorial samples stay off the clipboard.
-    if autoCopy { write(newest.shots, to: clipboard, automatic: true) }
+    if alreadyCopied {
+      // Preserve the Universal Clipboard item. Rewriting it would echo it to the phone.
+      if copyingAutomatically { copyTask?.cancel() }
+      acknowledge(newest.shots.map(\.id), automatic: true)
+    } else if autoCopy { write(newest.shots, to: clipboard, automatic: true) }
   }
   @Published var groups: [Batch] = []
   @Published var mode = 0 {  // 0 compact, 2 Inbox
@@ -489,19 +493,22 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
       }
       // Automatic copies acknowledge the write without hiding the preview.
       if !automatic { finishUse(shots, confirm: true) }
-      ack?.cancel()
-      let ids = shots.map(\.id)
+      acknowledge(shots.map(\.id), automatic: automatic)
+    }
+  }
+
+  private func acknowledge(_ ids: [Int], automatic: Bool) {
+    ack?.cancel()
+    withAnimation(small) {
+      autoCopiedIDs = automatic ? ids : []
+      copiedIDs = automatic ? [] : ids
+    }
+    ack = Task {
+      try? await Task.sleep(for: .milliseconds(1050))
+      guard !Task.isCancelled else { return }
       withAnimation(small) {
-        autoCopiedIDs = automatic ? ids : []
-        copiedIDs = automatic ? [] : ids
-      }
-      ack = Task {
-        try? await Task.sleep(for: .milliseconds(1050))
-        guard !Task.isCancelled else { return }
-        withAnimation(small) {
-          copiedIDs = []
-          autoCopiedIDs = []
-        }
+        copiedIDs = []
+        autoCopiedIDs = []
       }
     }
   }

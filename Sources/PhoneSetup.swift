@@ -5,15 +5,15 @@ extension Controller {
     guard welcome == nil, started else { return }
     if phoneWindow == nil {
       closePreview()
-      phoneSetup.open()
       let w = panel(
-        CGSize(width: 460, height: 560), PhoneSetupView(setup: phoneSetup, model: model))
+        CGSize(width: 460, height: 560), PhoneSetupView(setup: phoneSetup))
       phoneWindow = w
       w.acceptsKeys = true
       w.animationBehavior = .none
       w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
       placePhoneSetup()
     }
+    phoneSetup.open()
     phoneWindow?.makeKeyAndOrderFront(nil)
   }
   func placePhoneSetup() {
@@ -25,226 +25,124 @@ extension Controller {
 }
 
 @MainActor final class PhoneSetup: ObservableObject {
-  enum Page: Int { case intro, scripts, add, trigger, test, success, manage }
-  enum Help { case privacy, files, steps, trust, trouble, stop }
-  typealias Issue = PhonePairing.Issue
+  static let key = "showUniversalScreenshots"
   weak var owner: Controller?
-  var store = PhonePairing.standard()
-  @Published var page = Page.intro
-  @Published var help: Help?
-  @Published var issue: Issue?
-  @Published var ready = false
-  @Published var busy = false
-  @Published var connected = false
-  @Published var preview: CGImage?
-  private var work: Task<Void, Never>?
-  private let pairedID = "pairedPhoneID"
-  private let paused = "phoneReceiverPaused"
+  @Published private(set) var enabled = false
+  @Published var issue: String?
+  @Published var preparing = false
+  @Published var shortcutPath: String?
+  @Published var received = false
+  private let queue = DispatchQueue(label: "Tray.clipboard", qos: .userInitiated)
+  private var watcher: DispatchSourceTimer?
+  private var maintenance: DispatchSourceTimer?
+  private var revision = 0
+  var cache = PhoneCache.standard
   init(owner: Controller) { self.owner = owner }
 
   func restore() {
+    guard let owner else { return }
     #if TESTS
-      guard store.local != PhonePairing.standard().local else { return }
+      guard cache.directory != PhoneCache.standard.directory else { return }
     #endif
-    guard let owner, !owner.preferences.bool(forKey: paused) else { return }
-    if store.legacy
-      || (store.record.map { owner.preferences.string(forKey: pairedID) == $0.id.uuidString }
-        == true)
-    {
-      connected = true
-      listen()
+    let cleanup = DispatchSource.makeTimerSource(queue: queue)
+    let target = cache
+    cleanup.schedule(deadline: .now(), repeating: .seconds(300), leeway: .seconds(10))
+    cleanup.setEventHandler { [weak self] in
+      target.clean()
+      DispatchQueue.main.async { [weak self] in self?.removeExpired() }
     }
+    maintenance = cleanup
+    cleanup.resume()
+    configure(owner.preferences.bool(forKey: Self.key))
+  }
+
+  func removeExpired() {
+    guard let model = owner?.model else { return }
+    let expired = model.all.filter {
+      $0.file.url.deletingLastPathComponent().path == cache.directory.path && !$0.file.current
+    }
+    if !expired.isEmpty { model.dismiss(expired) }
+  }
+  func stop() {
+    maintenance?.cancel()
+    maintenance = nil
+    revision += 1
+    watcher?.cancel()
+    watcher = nil
+  }
+  func toggle(_ on: Bool) {
+    owner?.preferences.set(on, forKey: Self.key)
+    configure(on)
+  }
+  private func configure(_ on: Bool) {
+    revision += 1
+    watcher?.cancel()
+    watcher = nil
+    enabled = on
+    issue = nil
+    owner?.item?.menu?.item(withTitle: "iPhone Screenshots…")?.state = on ? .on : .off
+    guard on, let board = owner?.model.clipboard else { return }
+    open()
+    let token = revision
+    let reader = PhoneClipboard(cache: cache, starting: board.changeCount)
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(12))
+    timer.setEventHandler { [weak self] in
+      autoreleasepool {
+        guard let event = reader.poll(board) else { return }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let c = self.owner, token == self.revision, self.enabled else {
+            if case .image(let item, _) = event, item.file.current { unlink(item.file.url.path) }
+            return
+          }
+          switch event {
+          case .denied:
+            self.issue =
+              "Allow paste access for Tray in System Settings, then take a new screenshot."
+          case .storage:
+            self.issue = "Tray couldn’t cache this screenshot. Check available storage."
+          case .image(let item, let n):
+            guard c.model.clipboard.changeCount == n else {
+              if item.file.current { unlink(item.file.url.path) }
+              return
+            }
+            if c.welcome?.playing == true { c.finishWelcome() }
+            self.received = true
+            self.issue = nil
+            c.model.receive([item], phone: true, alreadyCopied: true)
+            c.track()
+            self.queue.async { [cache = self.cache] in cache.clean() }
+          }
+        }
+      }
+    }
+    watcher = timer
+    timer.resume()
   }
   func open() {
-    help = nil
-    if connected {
-      page = .manage
-      checkAddress()
-    } else if store.legacy {
-      page = .manage
-    } else if store.exists {
-      page = .scripts
-      prepare()
-    } else {
-      issue = nil
-      page = .intro
+    if owner?.model.clipboard.accessBehavior == .alwaysDeny && enabled {
+      issue = "Allow paste access for Tray in System Settings, then take a new screenshot."
     }
   }
   func close() {
-    if !connected { stopListening() }
     owner?.phoneWindow?.orderOut(nil)
     owner?.phoneWindow = nil
-    preview = nil
-    help = nil
   }
-  func back() {
-    if help != nil {
-      help = nil
-      return
-    }
-    if page == .test { stopListening() }
+
+  func prepare() {
+    guard !preparing else { return }
+    preparing = true
+    shortcutPath = nil
     issue = nil
-    page = Page(rawValue: page.rawValue - 1) ?? .intro
-  }
-  func next() {
-    switch page {
-    case .intro:
-      page = .scripts
-      prepare()
-    case .scripts: page = .add
-    case .add: if ready { page = .trigger }
-    case .trigger:
-      if ready {
-        page = .test
-        listen()
-      }
-    case .success, .manage: close()
-    case .test: break
-    }
-  }
-  func retry() {
-    issue = nil
-    if connected && !PhoneReceiver.valid(store.receiver) {
-      loadReceiver()
-      return
-    }
-    if page == .test || connected {
-      stopListening()
-      listen()
-    } else {
-      prepare()
-    }
-  }
-  private func checkAddress() {
-    if let record = store.record, (try? PhonePairing.address()) != record.address {
-      issue = .address
-    } else if issue == .address {
-      issue = nil
-    }
-  }
-  private func loadReceiver() {
-    guard !busy else { return }
-    busy = true
-    let pairing = store
-    work = Task {
-      defer {
-        busy = false
-        work = nil
-      }
+    Task {
+      defer { preparing = false }
       do {
-        try await pairing.installReceiver()
-        if connected { listen() }
-      } catch { issue = .receiver }
-    }
-  }
-  private func prepare() {
-    guard !busy, !connected else { return }
-    busy = true
-    ready = false
-    issue = nil
-    let pairing = store
-    work = Task {
-      defer {
-        busy = false
-        work = nil
+        let path = try await Task.detached { try ClipShortcut.export() }.value
+        shortcutPath = path
+      } catch {
+        issue =
+          "Couldn’t add Tray Clip to iCloud Drive. Check your connection and iCloud Drive for Shortcuts."
       }
-      do {
-        try await Task.detached(priority: .userInitiated) {
-          try await pairing.installReceiver()
-          let record = try pairing.record ?? pairing.create()
-          guard try PhonePairing.address() == record.address else { throw Issue.address }
-          for _ in 0..<60 {
-            if try pairing.uploaded(record) { return }
-            try await Task.sleep(for: .seconds(1))
-          }
-          throw Issue.upload
-        }.value
-        ready = true
-      } catch { issue = error as? Issue ?? .local }
-    }
-  }
-  private func stopListening() {
-    owner?.phoneLink?.stop()
-    owner?.phoneLink = nil
-  }
-  private func listen() {
-    guard let owner, owner.phoneLink == nil else { return }
-    guard store.validKeys else {
-      issue = .damaged
-      return
-    }
-    checkAddress()
-    if !connected && issue != nil { return }
-    guard FileManager.default.isWritableFile(atPath: owner.folders.downloads.path) else {
-      issue = .downloads
-      return
-    }
-    let helper = store.receiver
-    guard PhoneReceiver.valid(helper) else {
-      if connected { loadReceiver() } else { issue = .receiver }
-      return
-    }
-    let link = PhoneLink(
-      directory: store.local, helper: helper, destination: owner.folders.downloads,
-      address: store.record?.address, verified: PhoneReceiver.valid
-    ) { [weak self] item in
-      guard let self, let c = self.owner else { return }
-      if c.welcome?.playing == true { c.finishWelcome() }
-      c.model.receive([item], phone: true)
-      c.track()
-      self.issue = nil
-      guard !self.connected, self.page == .test, let record = self.store.record else { return }
-      self.connected = true
-      c.preferences.set(record.id.uuidString, forKey: self.pairedID)
-      c.preferences.removeObject(forKey: self.paused)
-      self.preview = item.image
-      self.help = nil
-      self.page = .success
-      c.item.menu = c.trayMenu()
-    }
-    owner.phoneLink = link
-    link.unavailable = { [weak self] in self?.issue = .listener }
-    link.start()
-  }
-  func setCopy(_ value: Bool) {
-    guard let c = owner, c.model.autoCopy != value else { return }
-    c.toggleAutoCopy(c.item.menu?.item(withTitle: "Auto-Copy") ?? NSMenuItem())
-  }
-  func resumeLegacy() {
-    guard store.legacy, let c = owner else { return }
-    c.preferences.removeObject(forKey: paused)
-    connected = true
-    issue = nil
-    listen()
-    c.item.menu = c.trayMenu()
-  }
-  func disconnect() {
-    guard !busy, let c = owner else { return }
-    stopListening()
-    connected = false
-    ready = false
-    help = nil
-    preview = nil
-    c.preferences.set(true, forKey: paused)
-    c.preferences.removeObject(forKey: pairedID)
-    c.item.menu = c.trayMenu()
-    issue = nil
-    // Legacy beta shortcuts share a folder. A pause leaves those files untouched.
-    if store.legacy {
-      page = .manage
-      return
-    }
-    let pairing = store
-    busy = true
-    work = Task {
-      defer {
-        busy = false
-        work = nil
-      }
-      do {
-        try await Task.detached { try pairing.revoke() }.value
-        page = .intro
-      } catch { issue = error as? Issue ?? .local }
     }
   }
 }

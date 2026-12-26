@@ -55,7 +55,6 @@ final class TrayPanel: NSPanel {
   private var dismissalMonitors = [Any]()
   var item: NSStatusItem!
   let quiet = QuietAirDrop()
-  var phoneLink: PhoneLink?
   var phoneWindow: TrayPanel?
   lazy var phoneSetup = PhoneSetup(owner: self)
   var intake: Intake?
@@ -182,7 +181,7 @@ final class TrayPanel: NSPanel {
     welcome?.cancel()
     welcomeWindow?.orderOut(nil)
     finderCheck?.cancel()
-    phoneLink?.stop()
+    phoneSetup.stop()
     quiet.stop()
     intake?.stop()
     stopDismissalMonitoring()
