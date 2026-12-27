@@ -130,9 +130,36 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     didSet { if oldValue != mode { host?.syncDismissalMonitoring() } }
   }
   @Published var pressed: Int? = nil
+  static let filterKey = "inboxFilter"
   @Published var filter = 0 {
-    didSet { if oldValue != filter { expandedBatchID = nil } }
+    didSet {
+      if oldValue != filter {
+        expandedBatchID = nil
+        host?.preferences.set(filter, forKey: Self.filterKey)
+      }
+    }
   }
+  // Type-ahead in the Inbox. Empty shows everything the tab holds.
+  @Published var query = "" {
+    didSet {
+      if oldValue != query {
+        expandedBatchID = nil
+        selected.formIntersection(visibleShots.map(\.id))
+        anchor = nil
+        rangePreview = nil
+      }
+    }
+  }
+  func typeQuery(_ text: String) {
+    guard text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+    else { return }
+    query += text
+  }
+  func deleteQueryCharacter() {
+    guard !query.isEmpty else { return }
+    query.removeLast()
+  }
+  func clearQuery() { query = "" }
   @Published private(set) var expandedBatchID: Int?
   private func validateExpansion() {
     if let id = expandedBatchID, !groups.contains(where: { $0.id == id && $0.shots.count > 1 }) {
@@ -190,18 +217,35 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     return CGSize(width: max(72, height * r), height: max(78, height))
   }
   // Keep the intake boundary for AirDrops even if two transfers arrive back to back.
+  // Type-ahead narrows the images before rows are built, so the rows, the range
+  // and Select All all see the same set.
   var lines: [Batch] {
     var result = [Batch]()
     for group in groups where filter == 0 || (filter == 2) == group.phone {
-      if !group.phone, let last = result.last, !last.phone, last.shots.count == 1,
-        ratio(group.shots[0]) <= 2.2, ratio(last.shots[0]) <= 2.2
+      var row = group
+      if !query.isEmpty {
+        row.shots = group.shots.filter(matches)
+        if row.shots.isEmpty { continue }
+      }
+      if !row.phone, let last = result.last, !last.phone, last.shots.count == 1,
+        ratio(row.shots[0]) <= 2.2, ratio(last.shots[0]) <= 2.2
       {
-        result[result.count - 1].shots += group.shots
+        result[result.count - 1].shots += row.shots
       } else {
-        result.append(group)
+        result.append(row)
       }
     }
     return result
+  }
+  // A typed name or date, matched against the file name and the day it was saved.
+  func matches(_ shot: Shot) -> Bool {
+    let text = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !text.isEmpty else { return true }
+    if shot.file.url.deletingPathExtension().lastPathComponent.lowercased().contains(text) {
+      return true
+    }
+    let day = Date(timeIntervalSince1970: TimeInterval(shot.file.seconds))
+    return day.formatted(.dateTime.day().month(.abbreviated).year()).lowercased().contains(text)
   }
   struct Exit {
     let batch: Batch
@@ -378,11 +422,11 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     return false
   }
   var panelHeight: CGFloat { min(470, room - 110) }
-  func show(_ source: Int = 0) {
+  func show(_ source: Int? = nil) {
     host?.closePreview()
     withAnimation(flow) {
-      filter = source
-      if unfolded, let b = pending, source == 0 || (source == 2) == b.phone {
+      if let source { filter = source }
+      if unfolded, let b = pending, filter == 0 || (filter == 2) == b.phone {
         expandedBatchID = b.id
       }
       mode = 2
@@ -398,7 +442,6 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
       }
       mode = 0
       expandedBatchID = nil
-      filter = 0
       hot = nil
       cancelSelection()
     }
@@ -432,21 +475,90 @@ let actionBlue = Color(red: 0.015, green: 0.38, blue: 0.88)
     // Resolve the range once per hover change, even in a long, expanded batch.
     rangePreview = shiftHeld && choosing ? hot.flatMap { range(to: $0) } : nil
   }
-  private func range(to id: Int) -> Set<Int>? {
-    guard let anchor, selected.contains(anchor) else { return nil }
-    let order: [Shot]
+  // The rows as they are drawn, so the arrow keys move the way the list looks.
+  var visibleRows: [[Shot]] {
     if mode == 0 {
-      guard unfolded, let stack = floating else { return nil }
-      order = stack.shots
-    } else {
-      order = lines.flatMap { row in
-        let limit = row.id == expandedBatchID ? row.shots.count : (row.phone ? 6 : 2)
-        return row.shots.prefix(limit)
+      guard unfolded, let stack = floating else { return [] }
+      return stack.shots.map { [$0] }
+    }
+    return lines.map { row in
+      let limit = row.id == expandedBatchID ? row.shots.count : (row.phone ? 6 : 2)
+      return Array(row.shots.prefix(limit))
+    }
+  }
+  // The images a shift-click range or Select All can reach: the opened stack in
+  // compact mode, otherwise every image the Inbox is showing for this tab.
+  var visibleShots: [Shot] { visibleRows.flatMap { $0 } }
+  enum Step { case up, down, left, right }
+  // Set by the arrow keys so the Inbox can keep the moved row on screen.
+  @Published var scrollRow: Int?
+  // Arrow keys. Shift extends from the image the last plain move landed on.
+  @discardableResult
+  func step(_ way: Step, extending: Bool) -> Bool {
+    let rows = visibleRows
+    guard !rows.isEmpty else { return false }
+    var row = 0
+    var column = 0
+    if let current = anchor,
+      let found = rows.enumerated().compactMap({ pair -> (Int, Int)? in
+        guard let index = pair.element.firstIndex(where: { $0.id == current }) else { return nil }
+        return (pair.offset, index)
+      }).first
+    {
+      row = found.0
+      column = found.1
+    }
+    switch way {
+    case .up: row = max(0, row - 1)
+    case .down: row = min(rows.count - 1, row + 1)
+    case .left:
+      if column > 0 {
+        column -= 1
+      } else if row > 0 {
+        row -= 1
+        column = rows[row].count - 1
+      }
+    case .right:
+      if column + 1 < rows[row].count {
+        column += 1
+      } else if row + 1 < rows.count {
+        row += 1
+        column = 0
       }
     }
+    let target = rows[row][min(column, rows[row].count - 1)]
+    withAnimation(small) {
+      choosing = true
+      hot = nil
+      if extending, let spread = range(to: target.id) {
+        selected = spread
+      } else {
+        selected = [target.id]
+        anchor = target.id
+      }
+    }
+    scrollRow = mode == 2 && row < lines.count ? lines[row].id : nil
+    return true
+  }
+  private func range(to id: Int) -> Set<Int>? {
+    guard let anchor, selected.contains(anchor) else { return nil }
+    let order = visibleShots
     guard let a = order.firstIndex(where: { $0.id == anchor }),
       let b = order.firstIndex(where: { $0.id == id }) else { return nil }
     return Set(order[min(a, b)...max(a, b)].map(\.id))
+  }
+  // Command-A. Select everything on screen, including an opened stack or a whole tab.
+  @discardableResult
+  func selectAll() -> Bool {
+    let all = visibleShots
+    guard !all.isEmpty else { return false }
+    withAnimation(small) {
+      choosing = true
+      hot = nil
+      selected = Set(all.map(\.id))
+      anchor = all.first?.id
+    }
+    return true
   }
   func highlighted(_ shot: Shot) -> Bool {
     (rangePreview ?? selected).contains(shot.id)

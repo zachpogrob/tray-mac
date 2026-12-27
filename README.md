@@ -63,7 +63,7 @@ While the automation is on, screenshots saved to Photos replace your clipboard e
 
 ## Using Tray
 
-Click the capsule in the bottom-right corner to reopen recent captures. Hover over a thumbnail and click its circle to select it, then drag the whole selection or press ⌘C. Drag an AirDrop batch by its header.
+Click the capsule in the bottom-right corner to reopen recent captures. Hover over a thumbnail and click its circle to select it, then drag the whole selection or press ⌘C. Press ⌘A to select everything in the tab. Type to narrow the Inbox to a name or a date, and press Escape to clear it. The arrow keys move the selection, with Shift to extend it. Drag an AirDrop batch by its header.
 
 - **Auto-Copy** is off by default. Turn it on in the menu bar to copy only the latest Mac screenshot or an entire AirDrop batch, even when Tray is hidden. Mac retakes stay separate. Shift-click to select a range for copying or dragging.
 - **Chose Later?** Click the stacked rectangles in the menu bar and choose **Set Up Tray…**.

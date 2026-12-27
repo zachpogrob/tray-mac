@@ -80,6 +80,8 @@ final class TrayPanel: NSPanel {
   func applicationDidFinishLaunching(_ notification: Notification) {
     model.theme = TrayTheme.read(preferences)
     model.autoCopy = preferences.bool(forKey: Self.autoCopyKey)
+    let saved = preferences.integer(forKey: Model.filterKey)
+    model.filter = (0...2).contains(saved) ? saved : 0
     model.host = self
     screen = NSScreen.main ?? NSScreen.screens[0]
     tray = panel(size, Tray(m: model))
@@ -187,6 +189,7 @@ final class TrayPanel: NSPanel {
     stopDismissalMonitoring()
   }
 
+  static let arrows: [UInt16: Model.Step] = [123: .left, 124: .right, 125: .down, 126: .up]
   func syncDismissalMonitoring() {
     idleDeadline = nil
     guard !trayHidden, model.mode == 2 || model.unfolded else {
@@ -219,6 +222,14 @@ final class TrayPanel: NSPanel {
         if event.type == .keyDown {
           guard event.window === self.tray, !GrabView.dragging, !self.menuOpen else { return event }
           let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+          if flags == .command && event.charactersIgnoringModifiers == "a" {
+            if !event.isARepeat { _ = self.model.selectAll() }
+            return nil
+          }
+          if let way = Self.arrows[event.keyCode], flags.subtracting(.shift).isEmpty {
+            if self.model.step(way, extending: flags.contains(.shift)) { return nil }
+            return event
+          }
           if self.model.choosing {
             if flags == .command && event.charactersIgnoringModifiers == "c"
               && !self.model.selected.isEmpty {
@@ -229,6 +240,23 @@ final class TrayPanel: NSPanel {
               withAnimation(self.model.small) { self.model.cancelSelection() }
               return nil
             }
+          }
+          if flags.isEmpty, event.keyCode == 51, !self.model.query.isEmpty {
+            self.model.deleteQueryCharacter()
+            return nil
+          }
+          if flags.isEmpty, let typed = event.characters, !typed.isEmpty,
+            typed.unicodeScalars.allSatisfy({ scalar in
+              scalar.value >= 0x20 && scalar.value != 0x7F
+                && !(0xF700...0xF8FF).contains(scalar.value)
+            })
+          {
+            self.model.typeQuery(typed)
+            return nil
+          }
+          if event.keyCode == 53, flags.isEmpty, !self.model.query.isEmpty {
+            self.model.clearQuery()
+            return nil
           }
           guard event.keyCode == 53, flags.isEmpty else { return event }
           return self.collapseExpandedView() ? nil : event
